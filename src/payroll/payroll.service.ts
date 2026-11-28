@@ -49,9 +49,14 @@ export class PayrollService {
   }
 
   // 1. Check Eligibility of Teachers for a Month & Year
-  async checkEligibility(month: string, year: number) {
+  async checkEligibility(month: string, year: number, schoolId?: string) {
+    const whereTeacher: any = { employment_status: EmploymentStatus.ACTIVE };
+    if (schoolId) {
+      whereTeacher.school_id = schoolId;
+    }
+
     const activeTeachers = await this.teacherRepo.find({
-      where: { employment_status: EmploymentStatus.ACTIVE },
+      where: whereTeacher,
       order: { employee_id: 'ASC' },
     });
 
@@ -107,7 +112,7 @@ export class PayrollService {
   }
 
   // 2. Generate Payroll Batch (Pay Run + Payslips)
-  async generatePayroll(dto: GeneratePayrollDto, userId?: string) {
+  async generatePayroll(dto: GeneratePayrollDto, userId?: string, schoolId?: string) {
     if (!dto.teacher_ids || dto.teacher_ids.length === 0) {
       throw new BadRequestException('Please select at least one teacher to generate payroll.');
     }
@@ -116,8 +121,13 @@ export class PayrollService {
     const year = Number(dto.year);
 
     // Fetch teachers requested
+    const whereTeacher: any = { id: In(dto.teacher_ids) };
+    if (schoolId) {
+      whereTeacher.school_id = schoolId;
+    }
+
     const requestedTeachers = await this.teacherRepo.find({
-      where: { id: In(dto.teacher_ids) },
+      where: whereTeacher,
     });
 
     if (requestedTeachers.length === 0) {
@@ -162,6 +172,7 @@ export class PayrollService {
       // 1. Create Pay Run
       const payRunNumber = await this.generatePayRunNumber();
       const payRun = manager.create(PayRun, {
+        school_id: schoolId || (dto as any).school_id || null,
         pay_run_number: payRunNumber,
         payroll_month: month,
         payroll_year: year,
@@ -187,6 +198,7 @@ export class PayrollService {
         totalAmount += baseSalary;
 
         const payslip = manager.create(Payslip, {
+          school_id: schoolId || t.school_id || null,
           payslip_number: pslNumber,
           pay_run_id: savedPayRun.id,
           teacher_id: t.id,
@@ -223,7 +235,7 @@ export class PayrollService {
   }
 
   // 3. List Pay Runs
-  async findAllPayRuns(query: QueryPayRunsDto) {
+  async findAllPayRuns(query: QueryPayRunsDto, schoolId?: string) {
     const page = Math.max(1, Number(query.page) || 1);
     const limit = Math.max(1, Math.min(100, Number(query.limit) || 10));
     const skip = (page - 1) * limit;
@@ -231,6 +243,10 @@ export class PayrollService {
     const qb = this.payRunRepo
       .createQueryBuilder('pr')
       .orderBy('pr.created_at', 'DESC');
+
+    if (schoolId) {
+      qb.andWhere('pr.school_id = :schoolId', { schoolId });
+    }
 
     if (query.month && query.month !== 'all') {
       qb.andWhere('pr.payroll_month = :month', { month: query.month });
@@ -282,7 +298,7 @@ export class PayrollService {
   }
 
   // 5. List Payslips (with Search & Filters)
-  async findAllPayslips(query: QueryPayslipsDto) {
+  async findAllPayslips(query: QueryPayslipsDto, schoolId?: string) {
     const page = Math.max(1, Number(query.page) || 1);
     const limit = Math.max(1, Math.min(100, Number(query.limit) || 10));
     const skip = (page - 1) * limit;
@@ -292,6 +308,10 @@ export class PayrollService {
       .leftJoinAndSelect('psl.teacher', 'teacher')
       .leftJoinAndSelect('psl.payRun', 'payRun')
       .orderBy('psl.created_at', 'DESC');
+
+    if (schoolId) {
+      qb.andWhere('(psl.school_id = :schoolId OR teacher.school_id = :schoolId)', { schoolId });
+    }
 
     if (query.search?.trim()) {
       const term = `%${query.search.trim().toLowerCase()}%`;
@@ -539,20 +559,34 @@ export class PayrollService {
   }
 
   // 11. Overall Stats
-  async getStats() {
-    const totalPayRuns = await this.payRunRepo.count();
-    const totalPayslips = await this.payslipRepo.count();
-    const paidPayslips = await this.payslipRepo.count({
-      where: { payment_status: PayslipStatus.PAID },
-    });
-    const unpaidPayslips = await this.payslipRepo.count({
-      where: { payment_status: PayslipStatus.UNPAID },
-    });
+  async getStats(schoolId?: string) {
+    const baseWhere: any = schoolId ? { school_id: schoolId } : {};
+    const totalPayRuns = await this.payRunRepo.count({ where: baseWhere });
 
-    const sumResult = await this.payslipRepo
+    const payslipQb = this.payslipRepo
       .createQueryBuilder('psl')
+      .leftJoin('psl.teacher', 'teacher');
+
+    if (schoolId) {
+      payslipQb.where('(psl.school_id = :schoolId OR teacher.school_id = :schoolId)', { schoolId });
+    }
+
+    const totalPayslips = await payslipQb.getCount();
+
+    const paidPayslips = await payslipQb
+      .clone()
+      .andWhere('psl.payment_status = :paidStatus', { paidStatus: PayslipStatus.PAID })
+      .getCount();
+
+    const unpaidPayslips = await payslipQb
+      .clone()
+      .andWhere('psl.payment_status = :unpaidStatus', { unpaidStatus: PayslipStatus.UNPAID })
+      .getCount();
+
+    const sumResult = await payslipQb
+      .clone()
       .select('SUM(psl.net_salary)', 'totalNet')
-      .where('psl.payment_status = :status', { status: PayslipStatus.PAID })
+      .andWhere('psl.payment_status = :paidStatus', { paidStatus: PayslipStatus.PAID })
       .getRawOne();
 
     const totalDisbursed = Number(sumResult?.totalNet || 0);

@@ -68,6 +68,47 @@ const databaseLogger = new Logger('Database');
             await dataSource.initialize();
             // Warm-up ping so Neon endpoint is fully awake before first request
             await dataSource.query('SELECT 1');
+
+            // Safe idempotent multi-tenant schema alignment
+            try {
+              await dataSource.query(`
+                ALTER TABLE classes ADD COLUMN IF NOT EXISTS school_id UUID;
+                ALTER TABLE subjects ADD COLUMN IF NOT EXISTS school_id UUID;
+                ALTER TABLE expenses ADD COLUMN IF NOT EXISTS school_id UUID;
+                ALTER TABLE expense_categories ADD COLUMN IF NOT EXISTS school_id UUID;
+                ALTER TABLE pay_runs ADD COLUMN IF NOT EXISTS school_id UUID;
+                ALTER TABLE payslips ADD COLUMN IF NOT EXISTS school_id UUID;
+                ALTER TABLE student_fees ADD COLUMN IF NOT EXISTS school_id UUID;
+
+                -- Backfill payslips and pay_runs from teachers
+                UPDATE payslips p SET school_id = t.school_id FROM teachers t WHERE p.teacher_id = t.id AND p.school_id IS NULL AND t.school_id IS NOT NULL;
+                UPDATE pay_runs pr SET school_id = p.school_id FROM payslips p WHERE p.pay_run_id = pr.id AND pr.school_id IS NULL AND p.school_id IS NOT NULL;
+
+                -- Backfill student_fees from students
+                UPDATE student_fees sf SET school_id = s.school_id FROM students s WHERE sf.student_id = s.id AND sf.school_id IS NULL AND s.school_id IS NOT NULL;
+
+                -- Backfill classes from students
+                UPDATE classes c SET school_id = s.school_id FROM students s WHERE s.class_id = c.id AND c.school_id IS NULL AND s.school_id IS NOT NULL;
+
+                -- Ensure primary school owns unassigned legacy classes/subjects/expenses
+                DO $$
+                DECLARE
+                  primary_school_id UUID;
+                BEGIN
+                  SELECT id INTO primary_school_id FROM schools ORDER BY created_at ASC LIMIT 1;
+                  IF primary_school_id IS NOT NULL THEN
+                    UPDATE classes SET school_id = primary_school_id WHERE school_id IS NULL;
+                    UPDATE subjects SET school_id = primary_school_id WHERE school_id IS NULL;
+                    UPDATE expenses SET school_id = primary_school_id WHERE school_id IS NULL;
+                    UPDATE pay_runs SET school_id = primary_school_id WHERE school_id IS NULL;
+                    UPDATE payslips SET school_id = primary_school_id WHERE school_id IS NULL;
+                  END IF;
+                END $$;
+              `);
+            } catch (err: any) {
+              databaseLogger.warn('Multi-tenant schema alignment notice: ' + (err?.message || err));
+            }
+
             databaseLogger.log('PostgreSQL database connection established ✓');
             return dataSource;
           } catch (error) {

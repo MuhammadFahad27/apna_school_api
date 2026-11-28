@@ -18,21 +18,33 @@ import { UpdateExpenseCategoryDto } from './dto/update-expense-category.dto.js';
 import { CreateExpenseDto } from './dto/create-expense.dto.js';
 import { UpdateExpenseDto } from './dto/update-expense.dto.js';
 import { QueryExpensesDto } from './dto/query-expenses.dto.js';
+import { UserRole } from '../users/user.entity.js';
 
 @Controller('expenses')
 @UseGuards(JwtAuthGuard)
 export class ExpensesController {
   constructor(private readonly expensesService: ExpensesService) {}
 
+  private getSchoolId(req: any): string | undefined {
+    return req.user?.role === UserRole.SUPER_ADMIN
+      ? undefined
+      : req.user?.schoolId || req.user?.school_id;
+  }
+
   // ---------------- CATEGORIES ----------------
   @Get('categories')
-  getCategories(@Query('includeInactive') includeInactive?: string) {
-    return this.expensesService.getCategories(includeInactive !== 'false');
+  getCategories(
+    @Query('includeInactive') includeInactive?: string,
+    @Req() req?: any,
+  ) {
+    const schoolId = this.getSchoolId(req);
+    return this.expensesService.getCategories(includeInactive !== 'false', schoolId);
   }
 
   @Post('categories')
-  createCategory(@Body() dto: CreateExpenseCategoryDto) {
-    return this.expensesService.createCategory(dto);
+  createCategory(@Body() dto: CreateExpenseCategoryDto, @Req() req: any) {
+    const schoolId = this.getSchoolId(req);
+    return this.expensesService.createCategory(dto, schoolId);
   }
 
   @Patch('categories/:id')
@@ -53,22 +65,30 @@ export class ExpensesController {
   getStats(
     @Query('month') month?: string,
     @Query('year') year?: string,
+    @Req() req?: any,
   ) {
+    const schoolId = this.getSchoolId(req);
     return this.expensesService.getStats(
       month ? Number(month) : undefined,
       year ? Number(year) : undefined,
+      schoolId,
     );
   }
 
   @Get('financial-summary')
-  getFinancialSummary(@Query('year') year?: string) {
-    return this.expensesService.getFinancialSummary(year ? Number(year) : undefined);
+  getFinancialSummary(@Query('year') year?: string, @Req() req?: any) {
+    const schoolId = this.getSchoolId(req);
+    return this.expensesService.getFinancialSummary(
+      year ? Number(year) : undefined,
+      schoolId,
+    );
   }
 
   // ---------------- EXPENSES CRUD ----------------
   @Get()
-  findAll(@Query() query: QueryExpensesDto) {
-    return this.expensesService.findAllExpenses(query);
+  findAll(@Query() query: QueryExpensesDto, @Req() req: any) {
+    const schoolId = this.getSchoolId(req);
+    return this.expensesService.findAllExpenses(query, schoolId);
   }
 
   @Get(':id')
@@ -79,7 +99,8 @@ export class ExpensesController {
   @Post()
   create(@Body() dto: CreateExpenseDto, @Req() req: any) {
     const userId = req.user?.sub || req.user?.id;
-    return this.expensesService.createExpense(dto, userId);
+    const schoolId = this.getSchoolId(req);
+    return this.expensesService.createExpense(dto, userId, schoolId);
   }
 
   @Patch(':id')

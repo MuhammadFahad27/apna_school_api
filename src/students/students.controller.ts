@@ -17,6 +17,7 @@ import { CreateStudentDto } from './dto/create-student.dto.js';
 import { UpdateStudentDto } from './dto/update-student.dto.js';
 import { QueryStudentsDto } from './dto/query-students.dto.js';
 import { StudentStatus } from './entities/student.entity.js';
+import { UserRole } from '../users/user.entity.js';
 
 @Controller('students')
 @UseGuards(JwtAuthGuard)
@@ -31,13 +32,21 @@ export class StudentsController {
   }
 
   @Get('stats')
-  getStats() {
-    return this.studentsService.getStats();
+  getStats(@Request() req: any) {
+    const schoolId =
+      req.user?.role === UserRole.SUPER_ADMIN
+        ? undefined
+        : req.user?.schoolId || req.user?.school_id;
+    return this.studentsService.getStats(schoolId);
   }
 
   @Get()
-  findAll(@Query() query: QueryStudentsDto) {
-    return this.studentsService.findAllStudents(query);
+  findAll(@Query() query: QueryStudentsDto, @Request() req: any) {
+    const schoolId =
+      req.user?.role === UserRole.SUPER_ADMIN
+        ? undefined
+        : req.user?.schoolId || req.user?.school_id;
+    return this.studentsService.findAllStudents(query, schoolId);
   }
 
   @Get(':id')

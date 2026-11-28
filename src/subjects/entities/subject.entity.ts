@@ -16,6 +16,9 @@ export class Subject {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
+  @Column({ type: 'uuid', nullable: true, name: 'school_id' })
+  school_id?: string | null;
+
   @Column({ type: 'varchar', length: 30, unique: true, name: 'subject_id' })
   subject_id!: string; // Displayed as SUB_001, SUB_002...
 

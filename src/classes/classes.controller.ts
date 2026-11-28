@@ -8,6 +8,7 @@ import {
   Patch,
   Post,
   Query,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
@@ -19,27 +20,37 @@ import { CreateSectionDto } from '../sections/dto/create-section.dto.js';
 import { UpdateSectionDto } from '../sections/dto/update-section.dto.js';
 import { ClassStatus } from './entities/class.entity.js';
 import { SectionStatus } from '../sections/entities/section.entity.js';
+import { UserRole } from '../users/user.entity.js';
 
 @Controller('classes')
 @UseGuards(JwtAuthGuard)
 export class ClassesController {
   constructor(private readonly classesService: ClassesService) {}
 
+  private getSchoolId(req: any): string | undefined {
+    return req.user?.role === UserRole.SUPER_ADMIN
+      ? undefined
+      : req.user?.schoolId || req.user?.school_id;
+  }
+
   // ---------------- CLASS ENDPOINTS ----------------
 
   @Post()
-  createClass(@Body() dto: CreateClassDto) {
-    return this.classesService.createClass(dto);
+  createClass(@Body() dto: CreateClassDto, @Req() req: any) {
+    const schoolId = this.getSchoolId(req);
+    return this.classesService.createClass(dto, schoolId);
   }
 
   @Get('stats')
-  getStats() {
-    return this.classesService.getStats();
+  getStats(@Req() req: any) {
+    const schoolId = this.getSchoolId(req);
+    return this.classesService.getStats(schoolId);
   }
 
   @Get()
-  findAllClasses(@Query() query: QueryClassesDto) {
-    return this.classesService.findAllClasses(query);
+  findAllClasses(@Query() query: QueryClassesDto, @Req() req: any) {
+    const schoolId = this.getSchoolId(req);
+    return this.classesService.findAllClasses(query, schoolId);
   }
 
   @Get(':id')

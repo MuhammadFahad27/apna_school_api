@@ -8,6 +8,7 @@ import {
   Patch,
   Post,
   Query,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
@@ -15,11 +16,18 @@ import { SectionsService } from './sections.service.js';
 import { CreateSectionDto } from './dto/create-section.dto.js';
 import { UpdateSectionDto } from './dto/update-section.dto.js';
 import { SectionStatus } from './entities/section.entity.js';
+import { UserRole } from '../users/user.entity.js';
 
 @Controller('sections')
 @UseGuards(JwtAuthGuard)
 export class SectionsController {
   constructor(private readonly sectionsService: SectionsService) {}
+
+  private getSchoolId(req: any): string | undefined {
+    return req.user?.role === UserRole.SUPER_ADMIN
+      ? undefined
+      : req.user?.schoolId || req.user?.school_id;
+  }
 
   @Post()
   create(@Body() dto: CreateSectionDto) {
@@ -30,8 +38,12 @@ export class SectionsController {
   }
 
   @Get()
-  findAll(@Query() query: { classId?: string; status?: string }) {
-    return this.sectionsService.findAll(query);
+  findAll(
+    @Query() query: { classId?: string; status?: string },
+    @Req() req: any,
+  ) {
+    const schoolId = this.getSchoolId(req);
+    return this.sectionsService.findAll(query, schoolId);
   }
 
   @Get(':id')

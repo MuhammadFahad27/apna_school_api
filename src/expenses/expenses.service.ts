@@ -83,7 +83,7 @@ export class ExpensesService implements OnModuleInit {
   }
 
   // ---------------- CATEGORIES CRUD ----------------
-  async getCategories(includeInactive = true) {
+  async getCategories(includeInactive = true, schoolId?: string) {
     const qb = this.categoryRepo
       .createQueryBuilder('cat')
       .leftJoin('cat.expenses', 'exp')
@@ -98,15 +98,19 @@ export class ExpensesService implements OnModuleInit {
       ])
       .groupBy('cat.id');
 
+    if (schoolId) {
+      qb.andWhere('(cat.school_id = :schoolId OR cat.school_id IS NULL)', { schoolId });
+    }
+
     if (!includeInactive) {
-      qb.where('cat.status = :status', { status: CategoryStatus.ACTIVE });
+      qb.andWhere('cat.status = :status', { status: CategoryStatus.ACTIVE });
     }
 
     qb.orderBy('cat.name', 'ASC');
     return qb.getRawMany();
   }
 
-  async createCategory(dto: CreateExpenseCategoryDto) {
+  async createCategory(dto: CreateExpenseCategoryDto, schoolId?: string) {
     const trimmed = dto.name.trim();
     const existing = await this.categoryRepo
       .createQueryBuilder('cat')
@@ -118,6 +122,7 @@ export class ExpensesService implements OnModuleInit {
     }
 
     const cat = this.categoryRepo.create({
+      school_id: schoolId || (dto as any).school_id || null,
       name: trimmed,
       description: dto.description?.trim() || null,
       status: dto.status || CategoryStatus.ACTIVE,
@@ -189,7 +194,7 @@ export class ExpensesService implements OnModuleInit {
     return expNum;
   }
 
-  async createExpense(dto: CreateExpenseDto, userId?: string) {
+  async createExpense(dto: CreateExpenseDto, userId?: string, schoolId?: string) {
     const category = await this.categoryRepo.findOne({
       where: { id: dto.category_id },
     });
@@ -209,6 +214,7 @@ export class ExpensesService implements OnModuleInit {
     const expenseNumber = await this.generateExpenseNumber();
 
     const expense = this.expenseRepo.create({
+      school_id: schoolId || (dto as any).school_id || null,
       expense_number: expenseNumber,
       title: dto.title.trim(),
       category_id: dto.category_id,
@@ -225,7 +231,7 @@ export class ExpensesService implements OnModuleInit {
     return this.findOneExpense(saved.id);
   }
 
-  async findAllExpenses(query: QueryExpensesDto) {
+  async findAllExpenses(query: QueryExpensesDto, schoolId?: string) {
     const page = Math.max(1, query.page ?? 1);
     const limit = Math.max(1, Math.min(100, query.limit ?? 10));
     const skip = (page - 1) * limit;
@@ -233,6 +239,10 @@ export class ExpensesService implements OnModuleInit {
     const qb = this.expenseRepo
       .createQueryBuilder('exp')
       .leftJoinAndSelect('exp.category', 'cat');
+
+    if (schoolId) {
+      qb.andWhere('exp.school_id = :schoolId', { schoolId });
+    }
 
     if (query.search && query.search.trim()) {
       const term = `%${query.search.trim()}%`;
@@ -340,36 +350,45 @@ export class ExpensesService implements OnModuleInit {
   }
 
   // ---------------- DASHBOARD STATS ----------------
-  async getStats(month?: number, year?: number) {
+  async getStats(month?: number, year?: number, schoolId?: string) {
     const now = new Date();
     const curMonth = month || now.getMonth() + 1;
     const curYear = year || now.getFullYear();
     const todayStr = now.toISOString().split('T')[0];
 
     // Total expenses all time
-    const totalRaw = await this.expenseRepo
+    const totalQb = this.expenseRepo
       .createQueryBuilder('exp')
       .select('COALESCE(SUM(exp.amount), 0)', 'total')
-      .addSelect('COUNT(exp.id)', 'count')
-      .getRawOne();
+      .addSelect('COUNT(exp.id)', 'count');
+    if (schoolId) {
+      totalQb.andWhere('exp.school_id = :schoolId', { schoolId });
+    }
+    const totalRaw = await totalQb.getRawOne();
 
     // This month expenses
-    const thisMonthRaw = await this.expenseRepo
+    const thisMonthQb = this.expenseRepo
       .createQueryBuilder('exp')
       .select('COALESCE(SUM(exp.amount), 0)', 'total')
       .where('EXTRACT(MONTH FROM exp.expense_date) = :month', { month: curMonth })
-      .andWhere('EXTRACT(YEAR FROM exp.expense_date) = :year', { year: curYear })
-      .getRawOne();
+      .andWhere('EXTRACT(YEAR FROM exp.expense_date) = :year', { year: curYear });
+    if (schoolId) {
+      thisMonthQb.andWhere('exp.school_id = :schoolId', { schoolId });
+    }
+    const thisMonthRaw = await thisMonthQb.getRawOne();
 
     // Today expenses
-    const todayRaw = await this.expenseRepo
+    const todayQb = this.expenseRepo
       .createQueryBuilder('exp')
       .select('COALESCE(SUM(exp.amount), 0)', 'total')
-      .where('exp.expense_date = :today', { today: todayStr })
-      .getRawOne();
+      .where('exp.expense_date = :today', { today: todayStr });
+    if (schoolId) {
+      todayQb.andWhere('exp.school_id = :schoolId', { schoolId });
+    }
+    const todayRaw = await todayQb.getRawOne();
 
     // Monthly Trend (Past 6 months)
-    const monthlyTrend = await this.expenseRepo
+    const trendQb = this.expenseRepo
       .createQueryBuilder('exp')
       .select([
         "TO_CHAR(exp.expense_date, 'Mon YYYY') AS period",
@@ -377,7 +396,11 @@ export class ExpensesService implements OnModuleInit {
         'EXTRACT(MONTH FROM exp.expense_date)::int AS month',
         'COALESCE(SUM(exp.amount), 0)::float AS amount',
         'COUNT(exp.id)::int AS count',
-      ])
+      ]);
+    if (schoolId) {
+      trendQb.where('exp.school_id = :schoolId', { schoolId });
+    }
+    const monthlyTrend = await trendQb
       .groupBy("TO_CHAR(exp.expense_date, 'Mon YYYY'), EXTRACT(YEAR FROM exp.expense_date), EXTRACT(MONTH FROM exp.expense_date)")
       .orderBy('year', 'DESC')
       .addOrderBy('month', 'DESC')
@@ -385,7 +408,7 @@ export class ExpensesService implements OnModuleInit {
       .getRawMany();
 
     // Category breakdown
-    const categoryBreakdown = await this.expenseRepo
+    const catQb = this.expenseRepo
       .createQueryBuilder('exp')
       .innerJoin('exp.category', 'cat')
       .select([
@@ -393,7 +416,11 @@ export class ExpensesService implements OnModuleInit {
         'cat.name AS category_name',
         'COALESCE(SUM(exp.amount), 0)::float AS amount',
         'COUNT(exp.id)::int AS count',
-      ])
+      ]);
+    if (schoolId) {
+      catQb.where('exp.school_id = :schoolId', { schoolId });
+    }
+    const categoryBreakdown = await catQb
       .groupBy('cat.id, cat.name')
       .orderBy('amount', 'DESC')
       .limit(8)
@@ -412,59 +439,78 @@ export class ExpensesService implements OnModuleInit {
   }
 
   // ---------------- FINANCIAL SUMMARY ----------------
-  async getFinancialSummary(year?: number) {
+  async getFinancialSummary(year?: number, schoolId?: string) {
     const selectedYear = Number(year) || new Date().getFullYear();
 
     // 1. Total fee collections (Actual Income) for selected year
-    const feeCollectedRaw = await this.feeRepo
+    const feeCollectedQb = this.feeRepo
       .createQueryBuilder('fee')
+      .leftJoin('fee.student', 'std')
       .select('COALESCE(SUM(fee.paid_amount), 0)', 'total_fee')
       .where('fee.status = :status AND fee.year = :year', {
         status: FeePaymentStatus.PAID,
         year: selectedYear,
-      })
-      .getRawOne();
+      });
+    if (schoolId) {
+      feeCollectedQb.andWhere('(fee.school_id = :schoolId OR std.school_id = :schoolId)', { schoolId });
+    }
+    const feeCollectedRaw = await feeCollectedQb.getRawOne();
     const totalFeeIncome = Number(feeCollectedRaw?.total_fee || 0);
 
     // Unpaid fee receivables for selected year
-    const feeUnpaidRaw = await this.feeRepo
+    const feeUnpaidQb = this.feeRepo
       .createQueryBuilder('fee')
+      .leftJoin('fee.student', 'std')
       .select('COALESCE(SUM(fee.due_amount - fee.paid_amount), 0)', 'unpaid_fee')
       .where('fee.status = :status AND fee.year = :year', {
         status: FeePaymentStatus.UNPAID,
         year: selectedYear,
-      })
-      .getRawOne();
+      });
+    if (schoolId) {
+      feeUnpaidQb.andWhere('(fee.school_id = :schoolId OR std.school_id = :schoolId)', { schoolId });
+    }
+    const feeUnpaidRaw = await feeUnpaidQb.getRawOne();
     const unpaidFeeReceivables = Number(feeUnpaidRaw?.unpaid_fee || 0);
 
     // 2. Total general expenses for selected year
-    const expRaw = await this.expenseRepo
+    const expQb = this.expenseRepo
       .createQueryBuilder('exp')
       .select('COALESCE(SUM(exp.amount), 0)', 'total_exp')
-      .where('EXTRACT(YEAR FROM exp.expense_date) = :year', { year: selectedYear })
-      .getRawOne();
+      .where('EXTRACT(YEAR FROM exp.expense_date) = :year', { year: selectedYear });
+    if (schoolId) {
+      expQb.andWhere('exp.school_id = :schoolId', { schoolId });
+    }
+    const expRaw = await expQb.getRawOne();
     const totalGeneralExpenses = Number(expRaw?.total_exp || 0);
 
     // 3. Total paid payroll for selected year
-    const paidPayrollRaw = await this.payslipRepo
+    const paidPayrollQb = this.payslipRepo
       .createQueryBuilder('psl')
+      .leftJoin('psl.teacher', 't')
       .select('COALESCE(SUM(psl.net_salary), 0)', 'total_payroll_paid')
       .where('psl.payment_status = :status AND psl.payroll_year = :year', {
         status: PayslipStatus.PAID,
         year: selectedYear,
-      })
-      .getRawOne();
+      });
+    if (schoolId) {
+      paidPayrollQb.andWhere('(psl.school_id = :schoolId OR t.school_id = :schoolId)', { schoolId });
+    }
+    const paidPayrollRaw = await paidPayrollQb.getRawOne();
     const totalPayrollPaid = Number(paidPayrollRaw?.total_payroll_paid || 0);
 
     // 4. Unpaid payroll liabilities for selected year
-    const unpaidPayrollRaw = await this.payslipRepo
+    const unpaidPayrollQb = this.payslipRepo
       .createQueryBuilder('psl')
+      .leftJoin('psl.teacher', 't')
       .select('COALESCE(SUM(psl.net_salary), 0)', 'unpaid_payroll')
       .where('psl.payment_status = :status AND psl.payroll_year = :year', {
         status: PayslipStatus.UNPAID,
         year: selectedYear,
-      })
-      .getRawOne();
+      });
+    if (schoolId) {
+      unpaidPayrollQb.andWhere('(psl.school_id = :schoolId OR t.school_id = :schoolId)', { schoolId });
+    }
+    const unpaidPayrollRaw = await unpaidPayrollQb.getRawOne();
     const unpaidPayrollLiabilities = Number(unpaidPayrollRaw?.unpaid_payroll || 0);
 
     // 5. Total Outgoing & Net Cash Balance
@@ -491,36 +537,47 @@ export class ExpensesService implements OnModuleInit {
       const monthName = months[i - 1];
 
       // Monthly fee
-      const mFee = await this.feeRepo
+      const mFeeQb = this.feeRepo
         .createQueryBuilder('f')
+        .leftJoin('f.student', 'std')
         .select('COALESCE(SUM(f.paid_amount), 0)', 'val')
         .where('f.month = :m AND f.year = :y AND f.status = :s', {
           m: monthName,
           y: selectedYear,
           s: FeePaymentStatus.PAID,
-        })
-        .getRawOne();
+        });
+      if (schoolId) {
+        mFeeQb.andWhere('(f.school_id = :schoolId OR std.school_id = :schoolId)', { schoolId });
+      }
+      const mFee = await mFeeQb.getRawOne();
 
       // Monthly general expenses
-      const mExp = await this.expenseRepo
+      const mExpQb = this.expenseRepo
         .createQueryBuilder('e')
         .select('COALESCE(SUM(e.amount), 0)', 'val')
         .where('EXTRACT(MONTH FROM e.expense_date) = :m AND EXTRACT(YEAR FROM e.expense_date) = :y', {
           m: i,
           y: selectedYear,
-        })
-        .getRawOne();
+        });
+      if (schoolId) {
+        mExpQb.andWhere('e.school_id = :schoolId', { schoolId });
+      }
+      const mExp = await mExpQb.getRawOne();
 
       // Monthly paid payroll
-      const mPay = await this.payslipRepo
+      const mPayQb = this.payslipRepo
         .createQueryBuilder('p')
+        .leftJoin('p.teacher', 't')
         .select('COALESCE(SUM(p.net_salary), 0)', 'val')
         .where('p.payroll_month = :m AND p.payroll_year = :y AND p.payment_status = :s', {
           m: monthName,
           y: selectedYear,
           s: PayslipStatus.PAID,
-        })
-        .getRawOne();
+        });
+      if (schoolId) {
+        mPayQb.andWhere('(p.school_id = :schoolId OR t.school_id = :schoolId)', { schoolId });
+      }
+      const mPay = await mPayQb.getRawOne();
 
       const feeInc = Number(mFee?.val || 0);
       const expOut = Number(mExp?.val || 0);

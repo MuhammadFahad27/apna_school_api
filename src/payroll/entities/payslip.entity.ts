@@ -23,6 +23,9 @@ export class Payslip {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
+  @Column({ type: 'uuid', nullable: true, name: 'school_id' })
+  school_id?: string | null;
+
   @Column({ type: 'varchar', length: 30, unique: true, name: 'payslip_number' })
   payslip_number!: string; // e.g. PSL_0001
 

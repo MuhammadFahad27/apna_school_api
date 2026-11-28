@@ -33,7 +33,7 @@ export class TeachersService {
     return empId;
   }
 
-  async createTeacher(dto: CreateTeacherDto): Promise<Teacher> {
+  async createTeacher(dto: CreateTeacherDto, schoolId?: string): Promise<Teacher> {
     const employeeId = dto.employee_id?.trim() || (await this.generateEmployeeId());
 
     const existingEmp = await this.teachersRepo.findOne({
@@ -45,6 +45,7 @@ export class TeachersService {
 
     const teacher = this.teachersRepo.create({
       ...dto,
+      school_id: schoolId || (dto as any).school_id || null,
       employee_id: employeeId,
       full_name: dto.full_name.trim(),
       father_name: dto.father_name?.trim() || null,
@@ -61,12 +62,16 @@ export class TeachersService {
     return this.findOneTeacher(savedTeacher.id);
   }
 
-  async findAllTeachers(query: QueryTeachersDto) {
+  async findAllTeachers(query: QueryTeachersDto, schoolId?: string) {
     const page = Math.max(1, Number(query.page) || 1);
     const limit = Math.max(1, Math.min(100, Number(query.limit) || 10));
     const skip = (page - 1) * limit;
 
     const qb = this.teachersRepo.createQueryBuilder('teacher');
+
+    if (schoolId) {
+      qb.andWhere('teacher.school_id = :schoolId', { schoolId });
+    }
 
     if (query.search?.trim()) {
       const search = `%${query.search.trim().toLowerCase()}%`;
@@ -201,19 +206,28 @@ export class TeachersService {
     };
   }
 
-  async getStats() {
+  async getStats(schoolId?: string) {
+    const baseWhere: any = schoolId ? { school_id: schoolId } : {};
+
     const [totalTeachers, activeTeachers, inactiveTeachers] = await Promise.all([
-      this.teachersRepo.count(),
-      this.teachersRepo.count({ where: { employment_status: EmploymentStatus.ACTIVE } }),
+      this.teachersRepo.count({ where: baseWhere }),
+      this.teachersRepo.count({
+        where: { ...baseWhere, employment_status: EmploymentStatus.ACTIVE },
+      }),
       this.teachersRepo.count({
         where: {
+          ...baseWhere,
           employment_status: In([EmploymentStatus.RESIGNED, EmploymentStatus.TERMINATED]),
         },
       }),
     ]);
 
-    const designations = await this.teachersRepo
-      .createQueryBuilder('teacher')
+    const qb = this.teachersRepo.createQueryBuilder('teacher');
+    if (schoolId) {
+      qb.where('teacher.school_id = :schoolId', { schoolId });
+    }
+
+    const designations = await qb
       .select('teacher.designation', 'designation')
       .addSelect('COUNT(*)', 'count')
       .groupBy('teacher.designation')

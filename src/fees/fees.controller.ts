@@ -15,16 +15,27 @@ import { FeesService } from './fees.service.js';
 import { CollectFeeDto } from './dto/collect-fee.dto.js';
 import { QueryFeeStudentsDto } from './dto/query-fee-students.dto.js';
 import { GenerateVouchersDto } from './dto/generate-vouchers.dto.js';
+import { UserRole } from '../users/user.entity.js';
 
 @Controller('fees')
 @UseGuards(JwtAuthGuard)
 export class FeesController {
   constructor(private readonly feesService: FeesService) {}
 
+  private getSchoolId(req: any): string | undefined {
+    return req.user?.role === UserRole.SUPER_ADMIN
+      ? undefined
+      : req.user?.schoolId || req.user?.school_id;
+  }
+
   // 1. List students with fee status for selected month/year with search & filters
   @Get('students')
-  getStudentsWithFeeStatus(@Query() query: QueryFeeStudentsDto) {
-    return this.feesService.getStudentsWithFeeStatus(query);
+  getStudentsWithFeeStatus(
+    @Query() query: QueryFeeStudentsDto,
+    @Req() req: any,
+  ) {
+    const schoolId = this.getSchoolId(req);
+    return this.feesService.getStudentsWithFeeStatus(query, schoolId);
   }
 
   // 2. Fee statistics (Expected, Collected, Pending, etc.)
@@ -32,8 +43,10 @@ export class FeesController {
   getFeeStats(
     @Query('month') month?: string,
     @Query('year') year?: number,
+    @Req() req?: any,
   ) {
-    return this.feesService.getFeeStats(month, year);
+    const schoolId = this.getSchoolId(req);
+    return this.feesService.getFeeStats(month, year, schoolId);
   }
 
   // 3. 12-Month Fee Ledger for a specific student
@@ -67,14 +80,17 @@ export class FeesController {
     @Query('class_id') classId?: string,
     @Query('section_id') sectionId?: string,
     @Query('search') search?: string,
+    @Req() req?: any,
   ) {
-    return this.feesService.getFeeVouchers(month, year, classId, sectionId, search);
+    const schoolId = this.getSchoolId(req);
+    return this.feesService.getFeeVouchers(month, year, classId, sectionId, search, schoolId);
   }
 
   // 7. Generate & Save 3-Copy Fee Vouchers (Single or Class-wise Bulk)
   @Post('vouchers/generate')
-  generateVouchers(@Body() dto: GenerateVouchersDto) {
-    return this.feesService.generateFeeVouchers(dto);
+  generateVouchers(@Body() dto: GenerateVouchersDto, @Req() req: any) {
+    const schoolId = this.getSchoolId(req);
+    return this.feesService.generateFeeVouchers(dto, schoolId);
   }
 
   // 8. Delete Fee Voucher (Hard Delete)
