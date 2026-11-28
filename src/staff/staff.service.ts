@@ -34,7 +34,7 @@ export class StaffService {
     return staffId;
   }
 
-  async createStaff(dto: CreateStaffDto): Promise<Staff> {
+  async createStaff(dto: CreateStaffDto, schoolId?: string): Promise<Staff> {
     const staffId = dto.staff_id?.trim() || (await this.generateStaffId());
 
     const existingStaff = await this.staffRepo.findOne({
@@ -46,6 +46,7 @@ export class StaffService {
 
     const staff = this.staffRepo.create({
       ...dto,
+      school_id: schoolId || (dto as any).school_id || null,
       staff_id: staffId,
       full_name: dto.full_name.trim(),
       father_or_husband_name: dto.father_or_husband_name?.trim() || null,
@@ -63,12 +64,16 @@ export class StaffService {
     return this.staffRepo.save(staff);
   }
 
-  async findAllStaff(query: QueryStaffDto) {
+  async findAllStaff(query: QueryStaffDto, schoolId?: string) {
     const page = Math.max(1, query.page ?? 1);
     const limit = Math.max(1, Math.min(100, query.limit ?? 10));
     const skip = (page - 1) * limit;
 
     const qb = this.staffRepo.createQueryBuilder('staff');
+
+    if (schoolId) {
+      qb.andWhere('staff.school_id = :schoolId', { schoolId });
+    }
 
     if (query.search && query.search.trim()) {
       const term = `%${query.search.trim()}%`;
@@ -170,16 +175,18 @@ export class StaffService {
     };
   }
 
-  async getStats() {
-    const total = await this.staffRepo.count();
+  async getStats(schoolId?: string) {
+    const baseWhere: any = schoolId ? { school_id: schoolId } : {};
+
+    const total = await this.staffRepo.count({ where: baseWhere });
     const active = await this.staffRepo.count({
-      where: { employment_status: StaffEmploymentStatus.ACTIVE },
+      where: { ...baseWhere, employment_status: StaffEmploymentStatus.ACTIVE },
     });
     const male = await this.staffRepo.count({
-      where: { gender: StaffGender.MALE },
+      where: { ...baseWhere, gender: StaffGender.MALE },
     });
     const female = await this.staffRepo.count({
-      where: { gender: StaffGender.FEMALE },
+      where: { ...baseWhere, gender: StaffGender.FEMALE },
     });
 
     return {

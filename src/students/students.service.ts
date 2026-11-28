@@ -136,7 +136,7 @@ export class StudentsService {
     return this.findOneStudent(saved.id);
   }
 
-  async findAllStudents(query: QueryStudentsDto) {
+  async findAllStudents(query: QueryStudentsDto, schoolId?: string) {
     const page = Math.max(1, Number(query.page) || 1);
     const limit = Math.max(1, Math.min(100, Number(query.limit) || 10));
     const skip = (page - 1) * limit;
@@ -145,6 +145,10 @@ export class StudentsService {
       .createQueryBuilder('student')
       .leftJoinAndSelect('student.class', 'class')
       .leftJoinAndSelect('student.section', 'section');
+
+    if (schoolId) {
+      qb.andWhere('student.school_id = :schoolId', { schoolId });
+    }
 
     if (query.search?.trim()) {
       const search = `%${query.search.trim().toLowerCase()}%`;
@@ -349,16 +353,24 @@ export class StudentsService {
     };
   }
 
-  async getStats() {
+  async getStats(schoolId?: string) {
+    const baseWhere: any = schoolId ? { school_id: schoolId } : {};
+
     const [totalStudents, activeStudents, inactiveStudents, maleCount, femaleCount] =
       await Promise.all([
-        this.studentsRepo.count(),
-        this.studentsRepo.count({ where: { student_status: StudentStatus.ACTIVE } }),
+        this.studentsRepo.count({ where: baseWhere }),
         this.studentsRepo.count({
-          where: { student_status: StudentStatus.INACTIVE },
+          where: { ...baseWhere, student_status: StudentStatus.ACTIVE },
         }),
-        this.studentsRepo.count({ where: { gender: StudentGender.MALE } }),
-        this.studentsRepo.count({ where: { gender: StudentGender.FEMALE } }),
+        this.studentsRepo.count({
+          where: { ...baseWhere, student_status: StudentStatus.INACTIVE },
+        }),
+        this.studentsRepo.count({
+          where: { ...baseWhere, gender: StudentGender.MALE },
+        }),
+        this.studentsRepo.count({
+          where: { ...baseWhere, gender: StudentGender.FEMALE },
+        }),
       ]);
 
     return {

@@ -65,7 +65,7 @@ export class FeesService {
   }
 
   // 1. Get Students with Fee Status for a given Month & Year
-  async getStudentsWithFeeStatus(query: QueryFeeStudentsDto) {
+  async getStudentsWithFeeStatus(query: QueryFeeStudentsDto, schoolId?: string) {
     const page = Math.max(1, Number(query.page) || 1);
     const limit = Math.max(1, Math.min(100, Number(query.limit) || 10));
     const skip = (page - 1) * limit;
@@ -96,6 +96,10 @@ export class FeesService {
         selectedMonthEnd,
       })
       .orderBy('std.student_id', 'ASC');
+
+    if (schoolId) {
+      qb.andWhere('std.school_id = :schoolId', { schoolId });
+    }
 
     // Filter: search
     if (query.search?.trim()) {
@@ -188,7 +192,7 @@ export class FeesService {
   }
 
   // 2. Fee Statistics for selected month
-  async getFeeStats(monthParam?: string, yearParam?: number) {
+  async getFeeStats(monthParam?: string, yearParam?: number, schoolId?: string) {
     const { month: defaultMonth, year: defaultYear } = this.getCurrentMonthAndYear();
     const month = monthParam?.trim() || defaultMonth;
     const year = yearParam ? Number(yearParam) : defaultYear;
@@ -201,39 +205,62 @@ export class FeesService {
     const selectedMonthEnd = `${year}-${monthPadded}-${String(lastDay).padStart(2, '0')}`;
 
     // Total active enrolled students for this month/year (admitted on or before this month)
-    const totalStudents = await this.studentRepo
+    const studentCountQb = this.studentRepo
       .createQueryBuilder('std')
       .where('(std.admission_date IS NULL OR std.admission_date <= :selectedMonthEnd)', {
         selectedMonthEnd,
-      })
-      .getCount();
+      });
+
+    if (schoolId) {
+      studentCountQb.andWhere('std.school_id = :schoolId', { schoolId });
+    }
+    const totalStudents = await studentCountQb.getCount();
 
     // Total Expected Fee = Sum of all enrolled students' monthly_fee
-    const expectedResult = await this.studentRepo
+    const expectedQb = this.studentRepo
       .createQueryBuilder('std')
       .select('SUM(std.monthly_fee)', 'totalExpected')
       .where('(std.admission_date IS NULL OR std.admission_date <= :selectedMonthEnd)', {
         selectedMonthEnd,
-      })
-      .getRawOne();
+      });
+
+    if (schoolId) {
+      expectedQb.andWhere('std.school_id = :schoolId', { schoolId });
+    }
+    const expectedResult = await expectedQb.getRawOne();
     const totalExpectedFee = Number(expectedResult?.totalExpected || 0);
 
     // Total Collected Fee for the given month & year
-    const collectedResult = await this.feeRepo
+    const collectedQb = this.feeRepo
       .createQueryBuilder('fee')
+      .leftJoin('fee.student', 'std')
       .select('SUM(fee.paid_amount)', 'totalCollected')
       .where('fee.month = :month AND fee.year = :year AND fee.status = :status', {
         month,
         year,
         status: FeePaymentStatus.PAID,
-      })
-      .getRawOne();
+      });
+
+    if (schoolId) {
+      collectedQb.andWhere('(fee.school_id = :schoolId OR std.school_id = :schoolId)', { schoolId });
+    }
+    const collectedResult = await collectedQb.getRawOne();
     const totalCollectedFee = Number(collectedResult?.totalCollected || 0);
 
     // Paid students count
-    const paidStudentsCount = await this.feeRepo.count({
-      where: { month, year, status: FeePaymentStatus.PAID },
-    });
+    const paidCountQb = this.feeRepo
+      .createQueryBuilder('fee')
+      .leftJoin('fee.student', 'std')
+      .where('fee.month = :month AND fee.year = :year AND fee.status = :status', {
+        month,
+        year,
+        status: FeePaymentStatus.PAID,
+      });
+
+    if (schoolId) {
+      paidCountQb.andWhere('(fee.school_id = :schoolId OR std.school_id = :schoolId)', { schoolId });
+    }
+    const paidStudentsCount = await paidCountQb.getCount();
 
     const unpaidStudentsCount = Math.max(0, totalStudents - paidStudentsCount);
     const totalPendingFee = Math.max(0, totalExpectedFee - totalCollectedFee);
@@ -464,6 +491,7 @@ export class FeesService {
     classId?: string,
     sectionId?: string,
     search?: string,
+    schoolId?: string,
   ) {
     const { month: defaultMonth, year: defaultYear } = this.getCurrentMonthAndYear();
     const targetMonth = month?.trim() || defaultMonth;
@@ -475,6 +503,10 @@ export class FeesService {
         targetMonth,
         targetYear,
       });
+
+    if (schoolId) {
+      qb.andWhere('v.school_id = :schoolId', { schoolId });
+    }
 
     if (classId && classId !== 'all') {
       qb.andWhere('v.class_id = :classId', { classId });
@@ -512,12 +544,16 @@ export class FeesService {
   }
 
   // 7. Generate & Save 3-Copy Fee Vouchers (Single or Class/Section Bulk)
-  async generateFeeVouchers(dto: GenerateVouchersDto) {
+  async generateFeeVouchers(dto: GenerateVouchersDto, schoolId?: string) {
     const qb = this.studentRepo
       .createQueryBuilder('student')
       .leftJoinAndSelect('student.class', 'class')
       .leftJoinAndSelect('student.section', 'section')
       .where('student.student_status = :status', { status: StudentStatus.ACTIVE });
+
+    if (schoolId) {
+      qb.andWhere('student.school_id = :schoolId', { schoolId });
+    }
 
     if (dto.student_id) {
       qb.andWhere('student.id = :studentId', { studentId: dto.student_id });

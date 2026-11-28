@@ -18,6 +18,9 @@ export class Class {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
+  @Column({ type: 'uuid', nullable: true, name: 'school_id' })
+  school_id?: string | null;
+
   @Column({ type: 'varchar', length: 100 })
   name!: string;
 

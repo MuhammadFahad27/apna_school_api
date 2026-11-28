@@ -23,6 +23,9 @@ export class StudentFee {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
+  @Column({ type: 'uuid', nullable: true, name: 'school_id' })
+  school_id?: string | null;
+
   @Column({ type: 'uuid', name: 'student_id' })
   student_id!: string;
 

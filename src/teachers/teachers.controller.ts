@@ -8,6 +8,7 @@ import {
   Patch,
   Post,
   Query,
+  Request,
   UseGuards,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
@@ -16,6 +17,7 @@ import { CreateTeacherDto } from './dto/create-teacher.dto.js';
 import { UpdateTeacherDto } from './dto/update-teacher.dto.js';
 import { QueryTeachersDto } from './dto/query-teachers.dto.js';
 import { EmploymentStatus } from './entities/teacher.entity.js';
+import { UserRole } from '../users/user.entity.js';
 
 @Controller('teachers')
 @UseGuards(JwtAuthGuard)
@@ -23,18 +25,30 @@ export class TeachersController {
   constructor(private readonly teachersService: TeachersService) {}
 
   @Post()
-  create(@Body() dto: CreateTeacherDto) {
-    return this.teachersService.createTeacher(dto);
+  create(@Body() dto: CreateTeacherDto, @Request() req: any) {
+    const schoolId =
+      req.user?.role === UserRole.SUPER_ADMIN
+        ? (dto as any).school_id
+        : req.user?.schoolId || req.user?.school_id;
+    return this.teachersService.createTeacher(dto, schoolId);
   }
 
   @Get('stats')
-  getStats() {
-    return this.teachersService.getStats();
+  getStats(@Request() req: any) {
+    const schoolId =
+      req.user?.role === UserRole.SUPER_ADMIN
+        ? undefined
+        : req.user?.schoolId || req.user?.school_id;
+    return this.teachersService.getStats(schoolId);
   }
 
   @Get()
-  findAll(@Query() query: QueryTeachersDto) {
-    return this.teachersService.findAllTeachers(query);
+  findAll(@Query() query: QueryTeachersDto, @Request() req: any) {
+    const schoolId =
+      req.user?.role === UserRole.SUPER_ADMIN
+        ? undefined
+        : req.user?.schoolId || req.user?.school_id;
+    return this.teachersService.findAllTeachers(query, schoolId);
   }
 
   @Get(':id')

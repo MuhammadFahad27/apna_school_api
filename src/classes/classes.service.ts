@@ -36,7 +36,7 @@ export class ClassesService {
 
   // ---------------- CLASS OPERATIONS ----------------
 
-  async createClass(dto: CreateClassDto): Promise<Class> {
+  async createClass(dto: CreateClassDto, schoolId?: string): Promise<Class> {
     const trimmedName = dto.name.trim();
     let code = dto.code?.trim().toUpperCase();
 
@@ -54,6 +54,7 @@ export class ClassesService {
     }
 
     const newClass = this.classRepo.create({
+      school_id: schoolId || (dto as any).school_id || null,
       name: trimmedName,
       code,
       description: dto.description?.trim() || null,
@@ -80,7 +81,7 @@ export class ClassesService {
     return await this.findOneClass(savedClass.id);
   }
 
-  async findAllClasses(query: QueryClassesDto) {
+  async findAllClasses(query: QueryClassesDto, schoolId?: string) {
     const page = Math.max(1, Number(query.page) || 1);
     const limit = Math.max(1, Math.min(100, Number(query.limit) || 10));
     const skip = (page - 1) * limit;
@@ -91,6 +92,10 @@ export class ClassesService {
       .orderBy('cls.display_order', 'ASC')
       .addOrderBy('cls.name', 'ASC')
       .addOrderBy('section.name', 'ASC');
+
+    if (schoolId) {
+      queryBuilder.andWhere('cls.school_id = :schoolId', { schoolId });
+    }
 
     if (query.search?.trim()) {
       const search = `%${query.search.trim()}%`;
@@ -238,14 +243,26 @@ export class ClassesService {
     };
   }
 
-  async getStats() {
-    const [totalClasses, activeClasses, inactiveClasses, totalSections] =
+  async getStats(schoolId?: string) {
+    const baseWhere: any = schoolId ? { school_id: schoolId } : {};
+
+    const [totalClasses, activeClasses, inactiveClasses] =
       await Promise.all([
-        this.classRepo.count(),
-        this.classRepo.count({ where: { status: ClassStatus.ACTIVE } }),
-        this.classRepo.count({ where: { status: ClassStatus.INACTIVE } }),
-        this.sectionsService.count(),
+        this.classRepo.count({ where: baseWhere }),
+        this.classRepo.count({ where: { ...baseWhere, status: ClassStatus.ACTIVE } }),
+        this.classRepo.count({ where: { ...baseWhere, status: ClassStatus.INACTIVE } }),
       ]);
+
+    const sectionQb = this.classRepo.manager
+      .getRepository(Section)
+      .createQueryBuilder('sec')
+      .leftJoin('sec.class', 'cls');
+
+    if (schoolId) {
+      sectionQb.where('cls.school_id = :schoolId', { schoolId });
+    }
+
+    const totalSections = await sectionQb.getCount();
 
     return {
       totalClasses,

@@ -17,6 +17,7 @@ import { CloudinaryModule } from './cloudinary/cloudinary.module.js';
 import { DatabaseModule } from './database/database.module.js';
 import { MailModule } from './mail/mail.module.js';
 import { SchoolsModule } from './schools/schools.module.js';
+import { AiChatModule } from './ai-chat/ai-chat.module.js';
 
 @Module({
   imports: [
@@ -39,6 +40,7 @@ import { SchoolsModule } from './schools/schools.module.js';
     StaffModule,
     ExpensesModule,
     DashboardModule,
+    AiChatModule,
   ],
   controllers: [AppController],
   providers: [AppService],

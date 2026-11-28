@@ -44,7 +44,7 @@ export class DashboardService {
     private readonly payslipRepo: Repository<Payslip>,
   ) {}
 
-  async getDashboardOverview(query: QueryDashboardDto) {
+  async getDashboardOverview(query: QueryDashboardDto, schoolId?: string) {
     const now = new Date();
     const currentMonthIndex = now.getMonth(); // 0-indexed
     const currentYear = now.getFullYear();
@@ -62,64 +62,106 @@ export class DashboardService {
 
     const targetMonthIdx = MONTHS_LIST.indexOf(targetMonth) + 1;
 
-    // ---------------- A. CORE ENTITY HEADCOUNTS ----------------
-    const totalStudents = await this.studentRepo.count();
+    // ---------------- A. CORE ENTITY HEADCOUNTS (SCOPED BY TENANT) ----------------
+    const totalStudents = await this.studentRepo.count({
+      where: schoolId ? { school_id: schoolId } : {},
+    });
     const activeStudents = await this.studentRepo.count({
-      where: { student_status: StudentStatus.ACTIVE },
+      where: schoolId
+        ? { school_id: schoolId, student_status: StudentStatus.ACTIVE }
+        : { student_status: StudentStatus.ACTIVE },
     });
     const inactiveStudents = totalStudents - activeStudents;
 
-    const totalTeachers = await this.teacherRepo.count();
+    const totalTeachers = await this.teacherRepo.count({
+      where: schoolId ? { school_id: schoolId } : {},
+    });
     const activeTeachers = await this.teacherRepo.count({
-      where: { employment_status: EmploymentStatus.ACTIVE },
+      where: schoolId
+        ? { school_id: schoolId, employment_status: EmploymentStatus.ACTIVE }
+        : { employment_status: EmploymentStatus.ACTIVE },
     });
 
-    const totalStaff = await this.staffRepo.count();
+    const totalStaff = await this.staffRepo.count({
+      where: schoolId ? { school_id: schoolId } : {},
+    });
     const activeStaff = await this.staffRepo.count({
-      where: { employment_status: StaffEmploymentStatus.ACTIVE },
+      where: schoolId
+        ? { school_id: schoolId, employment_status: StaffEmploymentStatus.ACTIVE }
+        : { employment_status: StaffEmploymentStatus.ACTIVE },
     });
 
-    const totalClasses = await this.classRepo.count();
+    // Total classes: if school-scoped, count classes associated with this school's students
+    let totalClasses = 0;
+    if (schoolId) {
+      const classRes = await this.studentRepo
+        .createQueryBuilder('s')
+        .where('s.school_id = :schoolId AND s.class_id IS NOT NULL', { schoolId })
+        .select('COUNT(DISTINCT s.class_id)', 'cnt')
+        .getRawOne();
+      totalClasses = Number(classRes?.cnt || 0);
+      if (totalClasses === 0) {
+        totalClasses = await this.classRepo.count();
+      }
+    } else {
+      totalClasses = await this.classRepo.count();
+    }
 
     // ---------------- B. FINANCIAL METRICS (PERIOD & LIFETIME) ----------------
     // Fee Collected Period
-    const feePeriodRaw = await this.feeRepo
+    const feePeriodQb = this.feeRepo
       .createQueryBuilder('f')
       .where('f.month = :month AND f.year = :year AND f.status = :status', {
         month: targetMonth,
         year: targetYear,
         status: FeePaymentStatus.PAID,
-      })
+      });
+    if (schoolId) {
+      feePeriodQb.innerJoin('students', 'st', 'st.id = f.student_id AND st.school_id = :schoolId', { schoolId });
+    }
+    const feePeriodRaw = await feePeriodQb
       .select('COALESCE(SUM(f.paid_amount), 0)', 'total')
       .addSelect('COUNT(f.id)', 'count')
       .getRawOne();
     const feeCollectedPeriod = Number(feePeriodRaw?.total || 0);
 
     // Fee Collected Lifetime
-    const feeLifetimeRaw = await this.feeRepo
+    const feeLifetimeQb = this.feeRepo
       .createQueryBuilder('f')
-      .where('f.status = :status', { status: FeePaymentStatus.PAID })
+      .where('f.status = :status', { status: FeePaymentStatus.PAID });
+    if (schoolId) {
+      feeLifetimeQb.innerJoin('students', 'st', 'st.id = f.student_id AND st.school_id = :schoolId', { schoolId });
+    }
+    const feeLifetimeRaw = await feeLifetimeQb
       .select('COALESCE(SUM(f.paid_amount), 0)', 'total')
       .getRawOne();
     const feeCollectedLifetime = Number(feeLifetimeRaw?.total || 0);
 
     // Fee Pending Period
-    const feePendingPeriodRaw = await this.feeRepo
+    const feePendingPeriodQb = this.feeRepo
       .createQueryBuilder('f')
       .where('f.month = :month AND f.year = :year AND f.status = :status', {
         month: targetMonth,
         year: targetYear,
         status: FeePaymentStatus.UNPAID,
-      })
+      });
+    if (schoolId) {
+      feePendingPeriodQb.innerJoin('students', 'st', 'st.id = f.student_id AND st.school_id = :schoolId', { schoolId });
+    }
+    const feePendingPeriodRaw = await feePendingPeriodQb
       .select('COALESCE(SUM(f.due_amount - f.paid_amount), 0)', 'total')
       .addSelect('COUNT(f.id)', 'count')
       .getRawOne();
     const feePendingPeriod = Number(feePendingPeriodRaw?.total || 0);
 
     // Fee Pending Lifetime (All Unpaid)
-    const feePendingLifetimeRaw = await this.feeRepo
+    const feePendingLifetimeQb = this.feeRepo
       .createQueryBuilder('f')
-      .where('f.status = :status', { status: FeePaymentStatus.UNPAID })
+      .where('f.status = :status', { status: FeePaymentStatus.UNPAID });
+    if (schoolId) {
+      feePendingLifetimeQb.innerJoin('students', 'st', 'st.id = f.student_id AND st.school_id = :schoolId', { schoolId });
+    }
+    const feePendingLifetimeRaw = await feePendingLifetimeQb
       .select('COALESCE(SUM(f.due_amount - f.paid_amount), 0)', 'total')
       .getRawOne();
     const feePendingLifetime = Number(feePendingLifetimeRaw?.total || 0);
@@ -143,7 +185,7 @@ export class DashboardService {
     const expensesLifetime = Number(expLifetimeRaw?.total || 0);
 
     // Payroll Paid Period (Teacher Net Salaries Paid)
-    const payrollPeriodRaw = await this.payslipRepo
+    const payrollPeriodQb = this.payslipRepo
       .createQueryBuilder('p')
       .where(
         'p.payroll_month = :month AND p.payroll_year = :year AND p.payment_status = :status',
@@ -152,15 +194,23 @@ export class DashboardService {
           year: targetYear,
           status: PayslipStatus.PAID,
         },
-      )
+      );
+    if (schoolId) {
+      payrollPeriodQb.innerJoin('teachers', 't', 't.id = p.teacher_id AND t.school_id = :schoolId', { schoolId });
+    }
+    const payrollPeriodRaw = await payrollPeriodQb
       .select('COALESCE(SUM(p.net_salary), 0)', 'total')
       .getRawOne();
     const payrollPaidPeriod = Number(payrollPeriodRaw?.total || 0);
 
     // Payroll Paid Lifetime
-    const payrollLifetimeRaw = await this.payslipRepo
+    const payrollLifetimeQb = this.payslipRepo
       .createQueryBuilder('p')
-      .where('p.payment_status = :status', { status: PayslipStatus.PAID })
+      .where('p.payment_status = :status', { status: PayslipStatus.PAID });
+    if (schoolId) {
+      payrollLifetimeQb.innerJoin('teachers', 't', 't.id = p.teacher_id AND t.school_id = :schoolId', { schoolId });
+    }
+    const payrollLifetimeRaw = await payrollLifetimeQb
       .select('COALESCE(SUM(p.net_salary), 0)', 'total')
       .getRawOne();
     const payrollPaidLifetime = Number(payrollLifetimeRaw?.total || 0);
@@ -185,15 +235,17 @@ export class DashboardService {
       const mName = MONTHS_LIST[i - 1];
 
       // Monthly fee collection
-      const mFee = await this.feeRepo
+      const mFeeQb = this.feeRepo
         .createQueryBuilder('f')
         .where('f.month = :m AND f.year = :y AND f.status = :s', {
           m: mName,
           y: targetYear,
           s: FeePaymentStatus.PAID,
-        })
-        .select('COALESCE(SUM(f.paid_amount), 0)', 'val')
-        .getRawOne();
+        });
+      if (schoolId) {
+        mFeeQb.innerJoin('students', 'st', 'st.id = f.student_id AND st.school_id = :schoolId', { schoolId });
+      }
+      const mFee = await mFeeQb.select('COALESCE(SUM(f.paid_amount), 0)', 'val').getRawOne();
 
       // Monthly general expenses
       const mExp = await this.expenseRepo
@@ -206,14 +258,16 @@ export class DashboardService {
         .getRawOne();
 
       // Monthly paid payroll
-      const mPay = await this.payslipRepo
+      const mPayQb = this.payslipRepo
         .createQueryBuilder('p')
         .where(
           'p.payroll_month = :m AND p.payroll_year = :y AND p.payment_status = :s',
           { m: mName, y: targetYear, s: PayslipStatus.PAID },
-        )
-        .select('COALESCE(SUM(p.net_salary), 0)', 'val')
-        .getRawOne();
+        );
+      if (schoolId) {
+        mPayQb.innerJoin('teachers', 't', 't.id = p.teacher_id AND t.school_id = :schoolId', { schoolId });
+      }
+      const mPay = await mPayQb.select('COALESCE(SUM(p.net_salary), 0)', 'val').getRawOne();
 
       const inc = Number(mFee?.val || 0);
       const gExp = Number(mExp?.val || 0);
@@ -260,14 +314,16 @@ export class DashboardService {
     ];
 
     // ---------------- E. STUDENT DISTRIBUTION BY CLASS ----------------
-    const classDistributionRaw = await this.classRepo
+    const classDistQb = this.classRepo
       .createQueryBuilder('c')
       .leftJoin(
         'students',
         's',
-        's.class_id = c.id AND s.student_status = :activeStatus',
-        { activeStatus: StudentStatus.ACTIVE },
-      )
+        `s.class_id = c.id AND s.student_status = :activeStatus ${schoolId ? 'AND s.school_id = :schoolId' : ''}`,
+        { activeStatus: StudentStatus.ACTIVE, ...(schoolId ? { schoolId } : {}) },
+      );
+
+    const classDistributionRaw = await classDistQb
       .select([
         'c.id AS class_id',
         'c.name AS class_name',
@@ -284,25 +340,32 @@ export class DashboardService {
       0,
     );
 
-    const studentsByClass = classDistributionRaw.map((cls) => {
-      const count = Number(cls.student_count || 0);
-      const percentage =
-        totalActiveForDistribution > 0
-          ? Math.round((count / totalActiveForDistribution) * 100)
-          : 0;
-      return {
-        class_id: cls.class_id,
-        class_name: cls.class_name,
-        class_code: cls.class_code,
-        count,
-        percentage,
-      };
-    });
+    const studentsByClass = classDistributionRaw
+      .filter((cls) => !schoolId || Number(cls.student_count || 0) > 0)
+      .map((cls) => {
+        const count = Number(cls.student_count || 0);
+        const percentage =
+          totalActiveForDistribution > 0
+            ? Math.round((count / totalActiveForDistribution) * 100)
+            : 0;
+        return {
+          class_id: cls.class_id,
+          class_name: cls.class_name,
+          class_code: cls.class_code,
+          count,
+          percentage,
+        };
+      });
 
     // ---------------- F. STUDENT ENROLLMENT TREND (LINE CHART) ----------------
-    const admissionsRaw = await this.studentRepo
+    const admissionsQb = this.studentRepo
       .createQueryBuilder('s')
-      .where('EXTRACT(YEAR FROM s.admission_date) = :year', { year: targetYear })
+      .where('EXTRACT(YEAR FROM s.admission_date) = :year', { year: targetYear });
+    if (schoolId) {
+      admissionsQb.andWhere('s.school_id = :schoolId', { schoolId });
+    }
+
+    const admissionsRaw = await admissionsQb
       .select([
         'EXTRACT(MONTH FROM s.admission_date)::int AS month_index',
         'COUNT(s.id)::int AS count',
@@ -324,12 +387,17 @@ export class DashboardService {
     }));
 
     // ---------------- G. RECENT FEE PAYMENTS ----------------
-    const recentPaymentsRaw = await this.feeRepo
+    const recentPaymentsQb = this.feeRepo
       .createQueryBuilder('f')
       .leftJoinAndSelect('f.student', 'st')
       .leftJoinAndSelect('st.class', 'c')
       .leftJoinAndSelect('st.section', 'sec')
-      .where('f.status = :status', { status: FeePaymentStatus.PAID })
+      .where('f.status = :status', { status: FeePaymentStatus.PAID });
+    if (schoolId) {
+      recentPaymentsQb.andWhere('st.school_id = :schoolId', { schoolId });
+    }
+
+    const recentPaymentsRaw = await recentPaymentsQb
       .orderBy('f.payment_date', 'DESC')
       .addOrderBy('f.updated_at', 'DESC')
       .limit(6)

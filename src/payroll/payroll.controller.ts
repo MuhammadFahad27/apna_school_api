@@ -17,32 +17,43 @@ import { GeneratePayrollDto } from './dto/generate-payroll.dto.js';
 import { EditPayslipDto } from './dto/edit-payslip.dto.js';
 import { QueryPayslipsDto } from './dto/query-payslips.dto.js';
 import { QueryPayRunsDto } from './dto/query-pay-runs.dto.js';
+import { UserRole } from '../users/user.entity.js';
 
 @Controller('payroll')
 @UseGuards(JwtAuthGuard)
 export class PayrollController {
   constructor(private readonly payrollService: PayrollService) {}
 
+  private getSchoolId(req: any): string | undefined {
+    return req.user?.role === UserRole.SUPER_ADMIN
+      ? undefined
+      : req.user?.schoolId || req.user?.school_id;
+  }
+
   // 1. Check teacher eligibility & duplicates for a given month/year
   @Get('eligibility')
   checkEligibility(
     @Query('month') month: string,
     @Query('year') year: number,
+    @Req() req: any,
   ) {
-    return this.payrollService.checkEligibility(month, year);
+    const schoolId = this.getSchoolId(req);
+    return this.payrollService.checkEligibility(month, year, schoolId);
   }
 
   // 2. Generate Payroll Batch (Pay Run + Payslips)
   @Post('generate')
   generatePayroll(@Body() dto: GeneratePayrollDto, @Req() req: any) {
     const userId = req.user?.sub || req.user?.id;
-    return this.payrollService.generatePayroll(dto, userId);
+    const schoolId = this.getSchoolId(req);
+    return this.payrollService.generatePayroll(dto, userId, schoolId);
   }
 
   // 3. List Pay Runs
   @Get('pay-runs')
-  findAllPayRuns(@Query() query: QueryPayRunsDto) {
-    return this.payrollService.findAllPayRuns(query);
+  findAllPayRuns(@Query() query: QueryPayRunsDto, @Req() req: any) {
+    const schoolId = this.getSchoolId(req);
+    return this.payrollService.findAllPayRuns(query, schoolId);
   }
 
   // 4. Get Single Pay Run with Payslips
@@ -59,14 +70,16 @@ export class PayrollController {
 
   // 6. List Payslips (with Search, Month, Year, Status, etc.)
   @Get('payslips')
-  findAllPayslips(@Query() query: QueryPayslipsDto) {
-    return this.payrollService.findAllPayslips(query);
+  findAllPayslips(@Query() query: QueryPayslipsDto, @Req() req: any) {
+    const schoolId = this.getSchoolId(req);
+    return this.payrollService.findAllPayslips(query, schoolId);
   }
 
   // 7. Overall Stats
   @Get('stats')
-  getStats() {
-    return this.payrollService.getStats();
+  getStats(@Req() req: any) {
+    const schoolId = this.getSchoolId(req);
+    return this.payrollService.getStats(schoolId);
   }
 
   // 8. Get Single Payslip (Printable view)

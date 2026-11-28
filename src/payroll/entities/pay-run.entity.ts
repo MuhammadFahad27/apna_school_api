@@ -13,6 +13,9 @@ export class PayRun {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
+  @Column({ type: 'uuid', nullable: true, name: 'school_id' })
+  school_id?: string | null;
+
   @Column({ type: 'varchar', length: 30, unique: true, name: 'pay_run_number' })
   pay_run_number!: string; // e.g. PR_0001
 

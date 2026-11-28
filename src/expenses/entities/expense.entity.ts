@@ -22,6 +22,9 @@ export class Expense {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
+  @Column({ type: 'uuid', nullable: true, name: 'school_id' })
+  school_id?: string | null;
+
   @Column({ type: 'varchar', length: 50, unique: true, name: 'expense_number' })
   expense_number!: string; // e.g. EXP_0001
 

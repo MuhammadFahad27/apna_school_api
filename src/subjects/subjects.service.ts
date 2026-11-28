@@ -28,7 +28,7 @@ export class SubjectsService {
     return subject_id;
   }
 
-  async create(dto: CreateSubjectDto): Promise<Subject> {
+  async create(dto: CreateSubjectDto, schoolId?: string): Promise<Subject> {
     const trimmedName = dto.name.trim();
     const trimmedCode = dto.code.trim().toUpperCase();
 
@@ -44,6 +44,7 @@ export class SubjectsService {
     const subject_id = await this.generateSubjectId();
 
     const subject = this.subjectRepo.create({
+      school_id: schoolId || (dto as any).school_id || null,
       subject_id,
       name: trimmedName,
       code: trimmedCode,
@@ -54,7 +55,7 @@ export class SubjectsService {
     return await this.subjectRepo.save(subject);
   }
 
-  async findAll(query: QuerySubjectsDto) {
+  async findAll(query: QuerySubjectsDto, schoolId?: string) {
     const page = Math.max(1, Number(query.page) || 1);
     const limit = Math.max(1, Math.min(100, Number(query.limit) || 10));
     const skip = (page - 1) * limit;
@@ -62,6 +63,10 @@ export class SubjectsService {
     const qb = this.subjectRepo
       .createQueryBuilder('sub')
       .orderBy('sub.created_at', 'DESC');
+
+    if (schoolId) {
+      qb.andWhere('sub.school_id = :schoolId', { schoolId });
+    }
 
     if (query.search?.trim()) {
       const search = `%${query.search.trim()}%`;
@@ -146,10 +151,11 @@ export class SubjectsService {
     }
   }
 
-  async getStats() {
-    const totalSubjects = await this.subjectRepo.count();
+  async getStats(schoolId?: string) {
+    const baseWhere: any = schoolId ? { school_id: schoolId } : {};
+    const totalSubjects = await this.subjectRepo.count({ where: baseWhere });
     const activeSubjects = await this.subjectRepo.count({
-      where: { status: SubjectStatus.ACTIVE },
+      where: { ...baseWhere, status: SubjectStatus.ACTIVE },
     });
     const inactiveSubjects = totalSubjects - activeSubjects;
 

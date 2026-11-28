@@ -44,11 +44,15 @@ export class SectionsService {
     return await this.sectionRepo.save(section);
   }
 
-  async findAll(query?: { classId?: string; status?: string }) {
+  async findAll(query?: { classId?: string; status?: string }, schoolId?: string) {
     const qb = this.sectionRepo
       .createQueryBuilder('section')
       .leftJoinAndSelect('section.class', 'class')
       .orderBy('section.name', 'ASC');
+
+    if (schoolId) {
+      qb.andWhere('class.school_id = :schoolId', { schoolId });
+    }
 
     if (query?.classId) {
       qb.andWhere('section.class_id = :classId', { classId: query.classId });
