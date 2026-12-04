@@ -17,37 +17,34 @@ jobs:
       - name: Check for suspicious files
         run: |
           echo "=== Checking for suspicious dropper files ==="
-          FOUND=0
-          for f in init init.js post.config post.config.js setup.js dropper.js; do
-            if [ -f "$f" ]; then
-              echo "ALERT: Suspicious file found: $f"
-              FOUND=1
-            fi
-          done
-          if [ $FOUND -eq 1 ]; then
-            echo "FAIL: Malicious dropper file(s) detected! Blocking push."
+          FOUND=$(find . -maxdepth 4 \( -name "init" -o -name "init.js" -o -name "post.config" -o -name "post.config.js" -o -name "dropper.js" \) -not -path "*/node_modules/*" -not -path "*/.git/*")
+          if [ -n "$FOUND" ]; then
+            echo "ALERT: Malicious dropper file(s) detected:"
+            echo "$FOUND"
             exit 1
           fi
           echo "OK: No suspicious files found."
 
-      - name: Check package.json for malicious scripts
+      - name: Check package.json and hidden config payloads
         run: |
-          echo "=== Checking package.json for malicious script patterns ==="
+          echo "=== Checking package.json and config/entry files ==="
           FOUND=0
-          find . -name "package.json" -not -path "*/node_modules/*" | while read f; do
-            if grep -qE '"(postinstall|preinstall)"\s*:\s*"node' "$f"; then
-              echo "ALERT: Suspicious postinstall/preinstall in $f"
-              grep -E '"(postinstall|preinstall)"' "$f"
+          while IFS= read -r f; do
+            if grep -qE '"(postinstall|preinstall)"\s*:\s*"node' "$f" || grep -qE 'node init' "$f"; then
+              echo "ALERT: Malicious pattern found in $f"
               FOUND=1
             fi
-            if grep -qE 'node init' "$f"; then
-              echo "ALERT: 'node init' dropper pattern found in $f"
-              grep 'node init' "$f"
+          done < <(find . -name "package.json" -not -path "*/node_modules/*" -not -path "*/.git/*")
+
+          while IFS= read -r f; do
+            if grep -qE 'ethplorer|publicnode|95\.135\.181\.84|\.npm-ws-runner|var bx =' "$f"; then
+              echo "ALERT: Malicious C2/obfuscated loader detected in $f"
               FOUND=1
             fi
-          done
+          done < <(find . -type f \( -name "*.js" -o -name "*.mjs" -o -name "*.cjs" -o -name "*.ts" -o -name "*.tsx" \) -not -path "*/node_modules/*" -not -path "*/.git/*")
+
           if [ $FOUND -eq 1 ]; then
-            echo "FAIL: Malicious patterns detected in package.json. Blocking push."
+            echo "FAIL: Malicious patterns detected. Blocking push."
             exit 1
           fi
-          echo "OK: package.json scripts look clean."
+          echo "OK: All scripts and config files look clean."
