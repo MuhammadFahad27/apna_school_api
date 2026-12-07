@@ -20,9 +20,6 @@ export interface QueryContext {
 export class AiLlmProviderService {
   private readonly logger = new Logger(AiLlmProviderService.name);
 
-  /**
-   * Calls Google Gemini or Groq API based on available environment variables
-   */
   async generateSql(userQuery: string, context: QueryContext): Promise<GeneratedSqlPlan> {
     const geminiKey = process.env.GEMINI_API_KEY;
     const groqKey = process.env.GROQ_API_KEY;
